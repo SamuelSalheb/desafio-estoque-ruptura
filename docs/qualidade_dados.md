@@ -9,7 +9,7 @@ Resultado das verificações automáticas do notebook `02_qualidade`, rodado em 
 - **Erros são raros.** Só 249 movimentações de estoque (0,01%) foram descartadas por falta de produto, data fora do período ou quantidade inválida. Não há chaves órfãs de produto.
 - **Há ruptura real nos dados.** 4,48% dos itens de venda confirmados foram entregues em quantidade menor que a pedida. Isso confirma o problema de negócio e serve de alvo para o modelo.
 - **O fuso horário importa.** 6,32% dos pedidos de venda mudam de dia ao converter de UTC para o horário de Belém.
-- **A conciliação de saldo diverge.** Em 52,6% das combinações produto × local, a soma das movimentações concluídas não bate com o `stock_quant`. Isso está em investigação (notebook `02b_diagnostico_conciliacao`). Até a conclusão, o painel usa o `stock_quant` como saldo oficial, como orienta o dicionário de dados.
+- **A conciliação de saldo diverge.** Em 52,6% das combinações produto × local, a soma das movimentações concluídas não bate com o `stock_quant`. A investigação está na seção abaixo. O painel usa o `stock_quant` como saldo oficial, como orienta o dicionário de dados, e marca os produtos com divergência.
 
 ## Resultados
 
@@ -36,6 +36,32 @@ Resultado das verificações automáticas do notebook `02_qualidade`, rodado em 
 | Pedido de compra que é cotação (draft/sent) | purchase_order | INFO | 533 | 54.246 | 0,98 | Excluído da silver |
 | Produto estocável sem regra de reposição | stock_warehouse_orderpoint | INFO | 2 | 623 | 0,32 | Risco calculado pela cobertura |
 | Telefone fora do padrão (DDD + 8 ou 9 dígitos) | res_partner | INFO | 1 | 9.738 | 0,01 | Telefone não vai para a silver (LGPD) |
+
+## Investigação da conciliação de saldo
+
+Notebooks `02b_diagnostico_conciliacao`, `02c_diagnostico_conciliacao_causa` e `02d_diagnostico_troca_produto`.
+
+**O que foi observado**
+- 883 combinações produto × local batem exatamente. Em 824 o `stock_quant` é maior que a soma dos movimentos (mediana de 25 unidades), e em 212 é menor (mediana de 83, máximo de 3.568).
+- 515 dos 665 produtos divergem mesmo somando todos os locais, mas o total geral quase zera (−213 unidades sobre cerca de 68 mil unidades de diferença absoluta).
+- Há produtos com saldo negativo pelos movimentos (ex.: Leite Condensado Nutrivale em BEL, −321), o que é fisicamente impossível.
+
+**Causas descartadas**
+
+| Hipótese | Teste | Resultado |
+|---|---|---|
+| Transferências entre CDs ou locais de trânsito mal interpretados | Pares de tipo de local nos movimentos concluídos | Só existem compra, venda, devolução de cliente e ajustes. Não há transferência nem trânsito |
+| Quantidade realizada × demandada | Saldo com `quantity` e com `product_uom_qty` | Idênticos em todos os movimentos (1.095 divergências nos dois casos) |
+| Filtros da silver | Saldo calculado direto da bronze, sem filtros | 1.095 divergências, contra 1.099 com a silver |
+| `stock_quant` usando o id do modelo no lugar da variante | Conciliação lendo `product_id` como `product_tmpl_id` | Piora: 2.258 divergências |
+| Saldos trocados entre produtos | Busca de outro produto com o mesmo saldo no mesmo local | Só coincidências de valores pequenos, sem padrão de ids |
+
+**Conclusão e decisão**
+
+A divergência não vem do nosso pipeline. O histórico de movimentações do ERP não explica o saldo registrado no `stock_quant`, um problema típico de estoque real (perdas, contagens e lançamentos não registrados como movimento). Como o histórico gera saldos negativos impossíveis, ele também não é confiável como fonte do saldo atual.
+
+- O saldo oficial é o `stock_quant`, como orienta o dicionário de dados.
+- A tabela `gold.risco_ruptura` traz `estoque_pelos_movimentos`, `diferenca_saldo_movimentos` e `saldo_diverge_dos_movimentos`, para que o painel e o Genie mostrem quando a classificação de um produto deve ser lida com cautela.
 
 ## Regras garantidas na silver
 
