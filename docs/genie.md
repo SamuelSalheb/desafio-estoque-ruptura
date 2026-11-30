@@ -44,6 +44,8 @@ Quando o usuário citar um produto pelo nome, busque com ILIKE e '%' em produto_
 Se saldo_diverge_dos_movimentos for true, avise que o saldo do ERP não bate com o histórico de movimentações e que a classificação deve ser lida com cautela.
 
 Pedidos de compra atrasados são os que têm esta_atrasado = true na tabela compra_em_aberto. Para ranking de fornecedores, use desempenho_fornecedor.
+
+A coluna fonte_demanda indica se a demanda_diaria veio da previsão do modelo de ML (PREVISÃO DO MODELO) ou da média histórica (MÉDIA HISTÓRICA). Ao explicar o risco de um produto, informe a fonte da demanda.
 ```
 
 ## Consultas de exemplo
@@ -88,7 +90,7 @@ LIMIT 10
 
 ```sql
 SELECT produto_nome, cd_codigo, nivel_risco, motivo_risco,
-       estoque_disponivel, demanda_diaria, dias_de_cobertura,
+       estoque_disponivel, demanda_diaria, fonte_demanda, dias_de_cobertura,
        qtd_chegando_no_horizonte, qtd_compra_atrasada, prazo_entrega_dias,
        saldo_diverge_dos_movimentos
 FROM workspace.gold.risco_ruptura
@@ -99,11 +101,11 @@ ORDER BY ordem_risco
 
 ## Validação
 
-As respostas às perguntas sugeridas foram conferidas contra a camada gold e o dashboard:
+As respostas às perguntas sugeridas foram conferidas contra a camada gold e o dashboard (30/11/2026):
 
 | Pergunta | Resultado esperado | Ajuste necessário |
 |---|---|---|
 | Risco de ruptura essa semana | 268 produtos ALTO, 164 já sem estoque | Contava 169 sem estoque; corrigido com a instrução sobre `em_ruptura_agora` |
 | Categorias com mais risco essa semana | Polpas de Frutas (41) no topo | Contagem variava entre respostas; corrigido com consulta de exemplo |
 | Fornecedor com mais pedidos em atraso | Beneficiadora de Castanha Mendes Ltda., 9 pedidos | Chamava unidades de "itens"; corrigido renomeando a coluna na gold |
-| Por que o Feijão Carioca está em risco alto | ALTO em BEL (sem estoque, ~274/dia, sem compra chegando) | Nenhum |
+| Por que o Feijão Carioca está em risco alto | ALTO em BEL (sem estoque, sem compra chegando); demanda de ~293/dia pela previsão do modelo | Nenhum; após a integração do modelo, passou a citar a fonte da demanda |
