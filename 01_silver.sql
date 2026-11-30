@@ -285,39 +285,52 @@ WHERE o.state = 'sale'                                   -- draft/sent = cotaç�
 -- 8) Itens de compra (somente pedidos confirmados)
 -- ---------------------------------------------------------------------
 CREATE OR REPLACE TABLE workspace.silver.item_compra
-COMMENT 'Itens de pedidos de compra confirmados (state purchase ou done). qtd_em_aberto = pedida − recebida. CD obtido pelo tipo de operação (picking_type). Atraso calculado na data de corte 30/09/2026.'
+COMMENT 'Itens de pedidos de compra confirmados (state purchase ou done). qtd_em_aberto = pedida − recebida, zerada quando o ERP considera o recebimento encerrado (receipt_status = full). CD obtido pelo tipo de operação (picking_type). Atraso calculado na data de corte 30/09/2026.'
 AS
+WITH base AS (
+  SELECT
+    l.*, o.receipt_status, o.origin, o.partner_id, o.user_id, o.name AS pedido_nome,
+    o.date_order, o.date_approve, o.picking_type_id,
+    COALESCE(l.date_planned, o.date_planned) AS data_planejada,
+    (o.receipt_status = 'full') AS recebimento_encerrado
+  FROM workspace.bronze.purchase_order_line l
+  JOIN workspace.bronze.purchase_order o ON l.order_id = o.id
+  WHERE o.state IN ('purchase', 'done')
+    AND (l.display_type IS NULL OR l.display_type = '')
+    AND l.product_id IS NOT NULL
+)
 SELECT
-  l.id                                                         AS item_compra_id,
-  o.id                                                         AS pedido_compra_id,
-  o.name                                                       AS pedido_compra_numero,
-  o.partner_id                                                 AS fornecedor_id,
-  o.user_id                                                    AS comprador_id,
+  b.id                                                         AS item_compra_id,
+  b.order_id                                                   AS pedido_compra_id,
+  b.pedido_nome                                                AS pedido_compra_numero,
+  b.partner_id                                                 AS fornecedor_id,
+  b.user_id                                                    AS comprador_id,
   pt.warehouse_id                                              AS cd_id,
-  l.product_id                                                 AS produto_id,
-  DATE(from_utc_timestamp(o.date_order,   'America/Belem'))    AS data_pedido,
-  DATE(from_utc_timestamp(o.date_approve, 'America/Belem'))    AS data_aprovacao,
-  DATE(from_utc_timestamp(COALESCE(l.date_planned, o.date_planned), 'America/Belem')) AS data_prevista_chegada,
-  CAST(l.product_qty  AS DOUBLE) * COALESCE(um_l.fator_relativo,1) / COALESCE(um_p.fator_relativo,1) AS qtd_pedida,
-  CAST(l.qty_received AS DOUBLE) * COALESCE(um_l.fator_relativo,1) / COALESCE(um_p.fator_relativo,1) AS qtd_recebida,
-  GREATEST(CAST(l.product_qty AS DOUBLE) - CAST(l.qty_received AS DOUBLE), 0)
-    * COALESCE(um_l.fator_relativo,1) / COALESCE(um_p.fator_relativo,1)                             AS qtd_em_aberto,
-  CAST(l.price_unit AS DOUBLE)                                 AS preco_unitario,
-  CAST(l.price_total AS DOUBLE)                                AS valor_total,
-  o.receipt_status                                             AS status_recebimento,
-  o.origin                                                     AS origem_reposicao,
-  (l.product_qty > l.qty_received
-   AND DATE(from_utc_timestamp(COALESCE(l.date_planned, o.date_planned), 'America/Belem')) < DATE'2026-09-30')
-                                                               AS esta_atrasado
-FROM workspace.bronze.purchase_order_line l
-JOIN workspace.bronze.purchase_order o          ON l.order_id = o.id
-LEFT JOIN workspace.bronze.stock_picking_type pt ON o.picking_type_id = pt.id
-LEFT JOIN workspace.silver.produto p             ON l.product_id = p.produto_id
-LEFT JOIN workspace.silver.unidade_medida um_l   ON l.product_uom = um_l.unidade_id
-LEFT JOIN workspace.silver.unidade_medida um_p   ON p.unidade_id  = um_p.unidade_id
-WHERE o.state IN ('purchase', 'done')                    -- draft/sent = cotação (RFQ)
-  AND (l.display_type IS NULL OR l.display_type = '')
-  AND l.product_id IS NOT NULL;
+  b.product_id                                                 AS produto_id,
+  DATE(from_utc_timestamp(b.date_order,     'America/Belem'))  AS data_pedido,
+  DATE(from_utc_timestamp(b.date_approve,   'America/Belem'))  AS data_aprovacao,
+  DATE(from_utc_timestamp(b.data_planejada, 'America/Belem'))  AS data_prevista_chegada,
+  CAST(b.product_qty  AS DOUBLE) * COALESCE(um_l.fator_relativo,1) / COALESCE(um_p.fator_relativo,1) AS qtd_pedida,
+  CAST(b.qty_received AS DOUBLE) * COALESCE(um_l.fator_relativo,1) / COALESCE(um_p.fator_relativo,1) AS qtd_recebida,
+  CASE WHEN b.recebimento_encerrado THEN 0
+       ELSE GREATEST(CAST(b.product_qty AS DOUBLE) - CAST(b.qty_received AS DOUBLE), 0)
+            * COALESCE(um_l.fator_relativo,1) / COALESCE(um_p.fator_relativo,1) END             AS qtd_em_aberto,
+  CASE WHEN b.recebimento_encerrado
+       THEN GREATEST(CAST(b.product_qty AS DOUBLE) - CAST(b.qty_received AS DOUBLE), 0)
+            * COALESCE(um_l.fator_relativo,1) / COALESCE(um_p.fator_relativo,1)
+       ELSE 0 END                                                                                AS qtd_nao_entregue_encerrada,
+  CAST(b.price_unit AS DOUBLE)                                 AS preco_unitario,
+  CAST(b.price_total AS DOUBLE)                                AS valor_total,
+  b.receipt_status                                             AS status_recebimento,
+  b.origin                                                     AS origem_reposicao,
+  (NOT b.recebimento_encerrado
+   AND b.product_qty > b.qty_received
+   AND DATE(from_utc_timestamp(b.data_planejada, 'America/Belem')) < DATE'2026-09-30') AS esta_atrasado
+FROM base b
+LEFT JOIN workspace.bronze.stock_picking_type pt ON b.picking_type_id = pt.id
+LEFT JOIN workspace.silver.produto p             ON b.product_id = p.produto_id
+LEFT JOIN workspace.silver.unidade_medida um_l   ON b.product_uom = um_l.unidade_id
+LEFT JOIN workspace.silver.unidade_medida um_p   ON p.unidade_id  = um_p.unidade_id;
 
 -- COMMAND ----------
 
