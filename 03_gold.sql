@@ -256,7 +256,7 @@ SELECT
   COUNT(*)                                                            AS qtd_itens_compra,
   ROUND(SUM(i.valor_total), 2)                                        AS valor_total_comprado,
   COUNT(DISTINCT CASE WHEN i.esta_atrasado THEN i.pedido_compra_id END) AS qtd_pedidos_em_atraso,
-  ROUND(SUM(CASE WHEN i.esta_atrasado THEN i.qtd_em_aberto ELSE 0 END), 2) AS qtd_itens_atrasados_em_aberto,
+  ROUND(SUM(CASE WHEN i.esta_atrasado THEN i.qtd_em_aberto ELSE 0 END), 2) AS qtd_unidades_atrasadas,
   ROUND(AVG(CASE WHEN i.data_primeiro_recebimento IS NOT NULL
                  THEN GREATEST(i.dias_atraso_recebimento, 0) END), 1) AS atraso_medio_dias,
   ROUND(100 * AVG(CASE WHEN i.data_primeiro_recebimento IS NOT NULL
@@ -319,6 +319,7 @@ ALTER TABLE workspace.gold.risco_ruptura ALTER COLUMN diferenca_saldo_movimentos
 ALTER TABLE workspace.gold.risco_ruptura ALTER COLUMN saldo_diverge_dos_movimentos COMMENT 'true quando o saldo do ERP (stock_quant) não bate com a soma das movimentações; a classificação de risco desse produto deve ser lida com cautela.';
 ALTER TABLE workspace.gold.desempenho_fornecedor ALTER COLUMN atraso_medio_dias COMMENT 'Média de dias entre a chegada prevista e o primeiro recebimento, considerando só itens recebidos (adiantamentos contam como 0).';
 ALTER TABLE workspace.gold.desempenho_fornecedor ALTER COLUMN qtd_pedidos_em_atraso COMMENT 'Pedidos de compra com itens ainda não recebidos e data prevista de chegada já vencida.';
+ALTER TABLE workspace.gold.desempenho_fornecedor ALTER COLUMN qtd_unidades_atrasadas COMMENT 'Quantidade de unidades de produto ainda não entregues em pedidos atrasados (não é contagem de itens nem de pedidos).';
 ALTER TABLE workspace.gold.compra_em_aberto ALTER COLUMN dias_em_atraso COMMENT 'Dias entre a chegada prevista e a data de corte, para itens atrasados.';
 
 -- COMMAND ----------
