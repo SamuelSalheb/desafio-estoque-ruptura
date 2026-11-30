@@ -63,6 +63,12 @@ A divergência não vem do nosso pipeline. O histórico de movimentações do ER
 - O saldo oficial é o `stock_quant`, como orienta o dicionário de dados.
 - A tabela `gold.risco_ruptura` traz `estoque_pelos_movimentos`, `diferenca_saldo_movimentos` e `saldo_diverge_dos_movimentos`, para que o painel e o Genie mostrem quando a classificação de um produto deve ser lida com cautela.
 
+## Saldo de compras com recebimento encerrado
+
+4.449 itens de compra (cerca de 380 mil unidades) têm quantidade recebida menor que a pedida, mas o pedido está com `receipt_status = full`: o ERP considera o recebimento encerrado e a sobra não será entregue. Todos os itens com mais de 90 dias de atraso estavam nesse grupo.
+
+Contar essa sobra como "em aberto" inflava os atrasos (4.763 itens, contra 314 reais) e as chegadas previstas, o que subestimava o risco de ruptura. A silver zera `qtd_em_aberto` desses itens e guarda a sobra em `qtd_nao_entregue_encerrada`. Com a correção, os produtos em risco ALTO passaram de 255 para 397.
+
 ## Regras garantidas na silver
 
 Depois da limpeza, estas regras ficam gravadas como restrições nas tabelas Delta. Uma recarga com dados inválidos falha em vez de passar despercebida.
