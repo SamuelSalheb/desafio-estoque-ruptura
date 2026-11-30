@@ -722,6 +722,10 @@
                       "expression": "`demanda_diaria`"
                     },
                     {
+                      "name": "fonte_demanda",
+                      "expression": "`fonte_demanda`"
+                    },
+                    {
                       "name": "dias_de_cobertura",
                       "expression": "`dias_de_cobertura`"
                     },
@@ -786,6 +790,10 @@
                   {
                     "fieldName": "demanda_diaria",
                     "displayName": "Demanda/dia"
+                  },
+                  {
+                    "fieldName": "fonte_demanda",
+                    "displayName": "Fonte da demanda"
                   },
                   {
                     "fieldName": "dias_de_cobertura",
@@ -934,7 +942,7 @@
               "frame": {
                 "showTitle": true,
                 "title": {
-                  "value": "Categorias com mais risco alto",
+                  "value": "Categorias com mais risco alto (próximos 14 dias)",
                   "fields": []
                 }
               },
