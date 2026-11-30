@@ -1,7 +1,8 @@
 -- Databricks notebook source
 -- Camada gold: métricas de estoque, compras e risco de ruptura por produto × CD.
--- Data de corte 30/09/2026 · horizonte 14 dias · demanda = maior ritmo entre 30 e 90 dias
--- · prazo padrão do fornecedor 7 dias.
+-- Data de corte 30/09/2026 · horizonte 14 dias · prazo padrão do fornecedor 7 dias.
+-- Demanda: previsão do modelo (gold.ml_previsao_demanda) nas 100 séries de maior volume;
+-- nas demais, o maior ritmo entre os últimos 30 e 90 dias.
 --
 -- Níveis de risco:
 --   ALTO ........... sem estoque; ou falta em 14 dias mesmo com as compras previstas;
@@ -62,6 +63,15 @@ demanda AS (
   WHERE v.data_pedido > date_sub(p.data_corte, 90) AND v.data_pedido <= p.data_corte
   GROUP BY v.produto_id, v.cd_id
 ),
+previsao AS (   -- média das 2 primeiras semanas previstas, por dia
+  SELECT s.produto_id, cd.cd_id, AVG(pv.qtd_prevista) / 7.0 AS demanda_prevista_diaria
+  FROM workspace.gold.ml_previsao_demanda pv
+  JOIN (SELECT DISTINCT serie_id, produto_id, cd_codigo FROM workspace.gold.ml_demanda_semanal) s
+    ON pv.serie_id = s.serie_id
+  JOIN workspace.silver.centro_distribuicao cd ON s.cd_codigo = cd.cd_codigo
+  WHERE pv.semana_inicio <= DATE'2026-10-05'
+  GROUP BY s.produto_id, cd.cd_id
+),
 saidas AS (   -- entregas − devoluções em 365 dias (giro)
   SELECT m.produto_id, m.cd_id, -SUM(m.quantidade_sinal) AS saidas_liquidas_365d
   FROM workspace.silver.movimento_estoque_cd m CROSS JOIN p
@@ -96,7 +106,11 @@ calc AS (
     COALESCE(d.qtd_nao_entregue_90d, 0)                                      AS qtd_nao_entregue_90d,
     COALESCE(d.qtd_pedida_90d, 0) / 90.0                                     AS demanda_media_diaria_90d,
     COALESCE(d.qtd_pedida_30d, 0) / 30.0                                     AS demanda_media_diaria_30d,
-    GREATEST(COALESCE(d.qtd_pedida_90d, 0) / 90.0, COALESCE(d.qtd_pedida_30d, 0) / 30.0) AS demanda_diaria,
+    GREATEST(COALESCE(d.qtd_pedida_90d, 0) / 90.0, COALESCE(d.qtd_pedida_30d, 0) / 30.0) AS demanda_historica_diaria,
+    pv.demanda_prevista_diaria,
+    COALESCE(pv.demanda_prevista_diaria,
+             GREATEST(COALESCE(d.qtd_pedida_90d, 0) / 90.0, COALESCE(d.qtd_pedida_30d, 0) / 30.0)) AS demanda_diaria,
+    CASE WHEN pv.demanda_prevista_diaria IS NOT NULL THEN 'PREVISÃO DO MODELO' ELSE 'MÉDIA HISTÓRICA' END AS fonte_demanda,
     COALESCE(s.saidas_liquidas_365d, 0)                                      AS saidas_liquidas_365d,
     COALESCE(c.qtd_compra_em_aberto, 0)                                      AS qtd_compra_em_aberto,
     COALESCE(c.qtd_chegando_no_horizonte, 0)                                 AS qtd_chegando_no_horizonte,
@@ -112,6 +126,7 @@ calc AS (
   LEFT JOIN compras   c  ON b.produto_id = c.produto_id  AND b.cd_id = c.cd_id
   LEFT JOIN regra     r  ON b.produto_id = r.produto_id  AND b.cd_id = r.cd_id
   LEFT JOIN saldo_mov sm ON b.produto_id = sm.produto_id AND b.cd_id = sm.cd_id
+  LEFT JOIN previsao  pv ON b.produto_id = pv.produto_id AND b.cd_id = pv.cd_id
 ),
 calc2 AS (
   SELECT *,
@@ -176,6 +191,9 @@ SELECT
   ROUND(estoque_reservado, 2)               AS estoque_reservado,
   ROUND(estoque_disponivel, 2)              AS estoque_disponivel,
   ROUND(demanda_diaria, 3)                  AS demanda_diaria,
+  fonte_demanda,
+  ROUND(demanda_historica_diaria, 3)        AS demanda_historica_diaria,
+  ROUND(demanda_prevista_diaria, 3)         AS demanda_prevista_diaria,
   ROUND(demanda_media_diaria_30d, 3)        AS demanda_media_diaria_30d,
   ROUND(demanda_media_diaria_90d, 3)        AS demanda_media_diaria_90d,
   ROUND(qtd_vendida_30d, 2)                 AS qtd_vendida_30d,
@@ -300,7 +318,10 @@ ALTER TABLE workspace.gold.risco_ruptura ALTER COLUMN em_ruptura_agora COMMENT '
 ALTER TABLE workspace.gold.risco_ruptura ALTER COLUMN estoque_fisico COMMENT 'Quantidade física em estoque no CD na data de corte (stock_quant). É o saldo oficial.';
 ALTER TABLE workspace.gold.risco_ruptura ALTER COLUMN estoque_reservado COMMENT 'Parte do estoque físico já reservada para pedidos de venda ainda não entregues.';
 ALTER TABLE workspace.gold.risco_ruptura ALTER COLUMN estoque_disponivel COMMENT 'Estoque físico menos o reservado: o que ainda pode ser vendido.';
-ALTER TABLE workspace.gold.risco_ruptura ALTER COLUMN demanda_diaria COMMENT 'Demanda média por dia usada no cálculo: o maior ritmo entre os últimos 30 e 90 dias (quantidade pedida em vendas confirmadas).';
+ALTER TABLE workspace.gold.risco_ruptura ALTER COLUMN demanda_diaria COMMENT 'Demanda por dia usada no cálculo: a previsão do modelo quando existe (fonte_demanda = PREVISÃO DO MODELO); senão, o maior ritmo entre os últimos 30 e 90 dias.';
+ALTER TABLE workspace.gold.risco_ruptura ALTER COLUMN fonte_demanda COMMENT 'Origem da demanda_diaria: PREVISÃO DO MODELO (100 pares produto × CD de maior volume) ou MÉDIA HISTÓRICA.';
+ALTER TABLE workspace.gold.risco_ruptura ALTER COLUMN demanda_historica_diaria COMMENT 'Maior ritmo diário entre os últimos 30 e 90 dias de vendas confirmadas.';
+ALTER TABLE workspace.gold.risco_ruptura ALTER COLUMN demanda_prevista_diaria COMMENT 'Demanda diária prevista pelo modelo (Prophet) para as 2 primeiras semanas após o corte; vazia fora das 100 séries previstas.';
 ALTER TABLE workspace.gold.risco_ruptura ALTER COLUMN dias_de_cobertura COMMENT 'Quantos dias o estoque disponível dura no ritmo de demanda_diaria, sem contar compras a chegar.';
 ALTER TABLE workspace.gold.risco_ruptura ALTER COLUMN data_estimada_ruptura COMMENT 'Data estimada em que o estoque disponível acaba se nenhuma compra chegar (data_corte + dias_de_cobertura).';
 ALTER TABLE workspace.gold.risco_ruptura ALTER COLUMN giro_anual_aprox COMMENT 'Giro aproximado: saídas líquidas para clientes nos últimos 365 dias dividido pelo estoque físico atual.';
